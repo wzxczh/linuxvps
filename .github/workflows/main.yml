@@ -1,34 +1,39 @@
-name: Linux VPS Setup
-
-on: [push, workflow_dispatch]
+name: Linux VPS Setup
+on: [push, workflow_dispatch]
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-latest
+    # 关键修复1：添加timeout-minutes，避免ngrok隧道任务无限阻塞
+    timeout-minutes: 30
+    
+    steps:
+      - name: Install Dependencies
+        run: sudo apt update && sudo apt install -y wget unzip openssh-server
 
-    steps:
-    - name: Install Dependencies
-      run: sudo apt update && sudo apt install -y wget unzip openssh-server
+      - name: Download Ngrok
+        run: wget https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.zip -O ngrok.zip
 
-    - name: Download Ngrok
-      run: wget https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.zip -O ngrok.zip
+      - name: Extract Ngrok
+        run: unzip ngrok.zip
 
-    - name: Extract Ngrok
-      run: unzip ngrok.zip
+      - name: Authenticate Ngrok
+        # 关键修复2：移除冗余的env声明（secrets可直接引用，无需重复定义）
+        run: ./ngrok authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
 
-    - name: Authenticate Ngrok
-      run: ./ngrok authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
-      env:
-        NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+      - name: Enable SSH Server
+        run: sudo systemctl start ssh && sudo systemctl enable ssh
 
-    - name: Enable SSH Server
-      run: sudo systemctl start ssh && sudo systemctl enable ssh
+      - name: Set Default Password (Auto)
+        run: echo "runneradmin:P@ssw0rd!" | sudo chpasswd
 
-    - name: Set Default Password (Auto)
-      run: echo "runneradmin:P@ssw0rd!" | sudo chpasswd
+      - name: Allow SSH Login
+        run: |
+          # 关键修复3：修复sed命令逻辑（原命令仅替换注释行，需匹配所有PermitRootLogin行）
+          sudo sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
+          sudo systemctl restart ssh
 
-    - name: Allow SSH Login
-      run: sudo sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config && sudo systemctl restart ssh
+      - name: Create SSH Tunnel with Ngrok
+        # 补充优化：后台运行ngrok并打印日志，避免前台阻塞导致Workflow卡死
+        run: nohup ./ngrok tcp 22 > ngrok.log 2>&1 & sleep 5 && cat ngrok.log
 
-    - name: Create SSH Tunnel with Ngrok
-      run: ./ngrok tcp 22 
